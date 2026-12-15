@@ -7,11 +7,11 @@ import { useAsync, useReference } from '@/lib/hooks'
 import { money, rMultiple, pct, todayISO, pnlClass } from '@/lib/format'
 import {
   pointValueFor, GRADES, ASSET_CLASSES, ACCOUNT_TYPES, DIRECTIONS, OPTION_SIDES, OPTION_TYPES, STATUSES,
-  CLOSE_METHODS, optionTypeLabel,
+  CLOSE_METHODS, STRATEGIES, SPREAD_SIDES, optionTypeLabel,
 } from '@/lib/instruments'
 import type { RuleCheck, Trade, TradeImage } from '@/lib/types'
 import { PageHeader } from '@/components/Layout'
-import { Card, CardHeader, Field, Input, Select, Textarea, Badge, Spinner, ErrorNote } from '@/components/ui'
+import { Card, CardHeader, Field, Input, Select, Textarea, Badge, Segmented, Spinner, ErrorNote } from '@/components/ui'
 import { RuleChecklist } from '@/components/RuleChecklist'
 import { ChartUpload } from '@/components/ChartUpload'
 import { ChipMultiSelect } from '@/components/ChipMultiSelect'
@@ -23,6 +23,7 @@ import {
   daysHeld, dteAtEntry, dteAtExit, returnOnRisk,
   collateralRequired, creditReceived, returnOnCollateral, annualisedReturn, percentOfMaxProfit,
   buybackCost, currentLeg, contractsOpened, contractsRemaining, realisedSoFar,
+  isVertical, spreadWidth, verticalMaxProfit, verticalMaxLoss, verticalBreakeven, verticalRR,
   parseMulti, joinMulti,
 } from '@shared/calc.js'
 
@@ -148,6 +149,13 @@ export default function TradeForm() {
   const buyback = buybackCost(calc)
   const leg = currentLeg(calc)
   const rollCount = (form.rolls as Roll[]).length
+  const isSpread = isVertical(calc)
+  const width = spreadWidth(calc)
+  const maxProfit = verticalMaxProfit(calc)
+  const maxLoss = verticalMaxLoss(calc)
+  const breakeven = verticalBreakeven(calc)
+  const spreadRR = verticalRR(calc)
+
   const setAccountType = (accountType: string) =>
     set({ account_type: accountType, risk_cap: reference.riskCapFor(accountType) })
 
@@ -452,28 +460,68 @@ export default function TradeForm() {
               />
               {isOptions ? (
                 <div className="space-y-4 p-5">
+                  <Field label="Structure" hint="A spread is one order at one net price, so it is one trade">
+                    <Segmented
+                      value={isSpread ? 'vertical' : 'single'}
+                      onChange={(strategy: string) => set({ strategy })}
+                      options={STRATEGIES as { value: string; label: string }[]}
+                    />
+                  </Field>
+
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <Field label="Call or put">
+                    <Field label="Call or put" hint={isSpread ? 'Both legs' : undefined}>
                       <Select value={form.option_type ?? ''} options={OPTION_TYPES} placeholder="Select" onChange={(e) => set({ option_type: e.target.value })} />
                     </Field>
-                    <Field label="Buy or sell" hint="Drives the P&L sign">
-                      <Select value={form.option_side ?? ''} options={OPTION_SIDES} placeholder="Select" onChange={(e) => set({ option_side: e.target.value })} />
+                    <Field
+                      label={isSpread ? 'Debit or credit' : 'Buy or sell'}
+                      hint="Drives the P&L sign"
+                    >
+                      <Select
+                        value={form.option_side ?? ''}
+                        options={isSpread ? SPREAD_SIDES : OPTION_SIDES}
+                        placeholder="Select"
+                        onChange={(e) => set({ option_side: e.target.value })}
+                      />
                     </Field>
-                    <Field label="Strike">
-                      <Input type="number" step="any" value={form.strike ?? ''} onChange={(e) => set({ strike: e.target.value })} />
-                    </Field>
-                    <Field label="Expiration">
+                    {isSpread ? (
+                      <>
+                        <Field label="Long strike" hint="The leg you bought">
+                          <Input type="number" step="any" value={form.long_strike ?? ''} onChange={(e) => set({ long_strike: e.target.value })} />
+                        </Field>
+                        <Field label="Short strike" hint="The leg you sold">
+                          <Input type="number" step="any" value={form.short_strike ?? ''} onChange={(e) => set({ short_strike: e.target.value })} />
+                        </Field>
+                      </>
+                    ) : (
+                      <Field label="Strike">
+                        <Input type="number" step="any" value={form.strike ?? ''} onChange={(e) => set({ strike: e.target.value })} />
+                      </Field>
+                    )}
+                    <Field label="Expiration" hint={isSpread ? 'Both legs' : undefined}>
                       <Input type="date" value={form.expiration ?? ''} onChange={(e) => set({ expiration: e.target.value })} />
                     </Field>
-                    <Field label="Contracts">
+                    <Field label={isSpread ? 'Spreads' : 'Contracts'}>
                       <Input type="number" step="any" value={form.contracts ?? ''} onChange={(e) => set({ contracts: e.target.value })} />
                     </Field>
-                    <Field label={form.option_side === 'sell' ? 'Credit received' : 'Premium paid'}>
+                    <Field
+                      label={
+                        isSpread
+                          ? form.option_side === 'sell' ? 'Net credit' : 'Net debit'
+                          : form.option_side === 'sell' ? 'Credit received' : 'Premium paid'
+                      }
+                      hint={isSpread ? 'The one price the combo filled at' : undefined}
+                    >
                       <Input type="number" step="any" value={form.entry_premium ?? ''} onChange={(e) => set({ entry_premium: e.target.value })} />
                     </Field>
                     <Field
-                      label="Exit premium"
-                      hint={exitCount ? 'Ignored: the exits below are in use' : '0 if expired worthless'}
+                      label={isSpread ? 'Net to close' : 'Exit premium'}
+                      hint={
+                        exitCount
+                          ? 'Ignored: the exits below are in use'
+                          : isSpread
+                            ? '0 if it expired with both legs worthless'
+                            : '0 if expired worthless'
+                      }
                     >
                       <Input
                         type="number"
@@ -519,6 +567,38 @@ export default function TradeForm() {
                     </Field>
                   </div>
 
+                  {isSpread && width !== null && (
+                    <div className="rounded-lg border border-accent/30 bg-accent/5 p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="label">The spread</span>
+                        <span className="text-[11px] text-ink-faint tnum">
+                          {form.long_strike || '?'}/{form.short_strike || '?'} {optionTypeLabel(form.option_type)}
+                          {` · ${width} wide`}
+                          {form.contracts ? ` · ${form.contracts}x` : ''}
+                        </span>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-4">
+                        {[
+                          { label: 'Max profit', value: maxProfit === null ? '--' : money(maxProfit), cls: 'text-win' },
+                          { label: 'Max loss', value: maxLoss === null ? '--' : money(maxLoss), cls: 'text-loss' },
+                          { label: 'Reward : risk', value: spreadRR === null ? '--' : `${spreadRR.toFixed(2)} : 1`, cls: 'text-ink' },
+                          { label: 'Breakeven', value: breakeven === null ? '--' : `$${breakeven}`, cls: 'text-ink' },
+                        ].map((x) => (
+                          <div key={x.label}>
+                            <div className="label">{x.label}</div>
+                            <div className={`mt-0.5 text-sm font-semibold tnum ${x.cls}`}>{x.value}</div>
+                          </div>
+                        ))}
+                      </div>
+                      {maxLoss !== null && (
+                        <p className="mt-2.5 text-[11px] leading-relaxed text-ink-faint">
+                          Risk is {money(maxLoss)} whatever happens, because the long leg caps the loss. That figure
+                          fills the risk field below, so R and return on risk are the real ones.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="rounded-lg border border-line bg-surface-2/30 p-3">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="label">Scale out</span>
@@ -544,6 +624,12 @@ export default function TradeForm() {
                     />
                   </div>
 
+                  {isSpread ? (
+                    <p className="rounded-lg border border-line bg-surface-2/30 p-3 text-[11px] leading-relaxed text-ink-faint">
+                      Rolling a spread moves both legs at once, which the roll rows cannot describe yet. For now, close
+                      this one at the net price you paid and log the new spread as its own trade.
+                    </p>
+                  ) : (
                   <div className="rounded-lg border border-line bg-surface-2/30 p-3">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="label">Roll history</span>
@@ -571,6 +657,7 @@ export default function TradeForm() {
                       isSelling={isSelling}
                     />
                   </div>
+                  )}
 
                   <div>
                     <button type="button" className="btn-subtle !px-0" onClick={() => setShowGreeks((v) => !v)}>

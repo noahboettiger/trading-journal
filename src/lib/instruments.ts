@@ -57,6 +57,19 @@ export const OPTION_TYPES = [
 export const optionTypeLabel = (value: string | null | undefined) =>
   OPTION_TYPES.find((t) => t.value === value)?.label ?? value ?? ''
 
+// A vertical is one combo order at one net price, so it is one trade with two
+// legs rather than two trades that have to be kept in step by hand.
+export const STRATEGIES = [
+  { value: 'single', label: 'Single option' },
+  { value: 'vertical', label: 'Vertical spread' },
+]
+
+// For a spread the same flag means which way the net price went.
+export const SPREAD_SIDES = [
+  { value: 'buy', label: 'Debit (paid)' },
+  { value: 'sell', label: 'Credit (received)' },
+]
+
 export const OPTION_SIDES = [
   { value: 'buy', label: 'Buying premium' },
   { value: 'sell', label: 'Selling premium' },

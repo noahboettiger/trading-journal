@@ -7,6 +7,7 @@ import {
   collateralRequired, creditReceived, returnOnCollateral, annualisedReturn, percentOfMaxProfit,
   buybackCost, positionLegs, currentLeg, rollCount, optionCashFlows,
   positionExits, contractsOpened, contractsClosed, contractsRemaining, realisedSoFar,
+  isVertical, spreadWidth, verticalMaxProfit, verticalMaxLoss, verticalBreakeven, verticalRR,
 } from '../../shared/calc.js'
 
 /** Columns a client is allowed to write. Anything else in a payload is ignored. */
@@ -15,6 +16,7 @@ export const TRADE_COLUMNS = [
   'trade_date', 'exit_date', 'entry_time', 'exit_time', 'session', 'timeframe', 'setup', 'trade_source',
   'contracts', 'entry_price', 'exit_price', 'stop_price', 'target_price', 'point_value',
   'option_type', 'option_side', 'strike', 'expiration', 'entry_premium', 'exit_premium',
+  'strategy', 'long_strike', 'short_strike',
   'close_method', 'collateral',
   'underlying_entry', 'underlying_stop', 'underlying_target', 'dte_at_entry',
   'delta', 'theta', 'vega', 'iv_at_entry',
@@ -25,7 +27,7 @@ export const TRADE_COLUMNS = [
 
 const NUMERIC_COLUMNS = new Set([
   'journal_id', 'playbook_id', 'contracts', 'entry_price', 'exit_price', 'stop_price',
-  'target_price', 'point_value', 'strike', 'entry_premium', 'exit_premium',
+  'target_price', 'point_value', 'strike', 'long_strike', 'short_strike', 'entry_premium', 'exit_premium',
   'underlying_entry', 'underlying_stop', 'underlying_target', 'dte_at_entry',
   'delta', 'theta', 'vega', 'iv_at_entry', 'collateral', 'risk_cap', 'risk_amount', 'planned_rr', 'gross_pnl',
   'commissions', 'net_pnl', 'result_r_override',
@@ -91,14 +93,14 @@ function applyDerivations(row, provided = new Set()) {
   // and the derivation takes the field back, which is the point of clearing it.
   const shouldDerive = (field) => !manual.has(field)
 
-  if (shouldDerive('gross_pnl')) {
-    const v = deriveGrossPnl(row)
-    if (v !== null) row.gross_pnl = v
-  }
-  if (shouldDerive('net_pnl')) {
-    const v = deriveNetPnl(row)
-    if (v !== null) row.net_pnl = v
-  }
+  // A derived field is whatever the derivation currently says, null included.
+  // Keeping the last non-null answer instead leaves a stale figure behind when
+  // a result stops being knowable: reopening a closed position, or putting a
+  // partial exit on one, used to leave the old P&L sitting next to contracts
+  // that are still running. A figure the trader typed is in `manual` and is
+  // never touched here.
+  if (shouldDerive('gross_pnl')) row.gross_pnl = deriveGrossPnl(row)
+  if (shouldDerive('net_pnl')) row.net_pnl = deriveNetPnl(row)
   if (!provided.has('planned_rr')) {
     const v = plannedRR(row)
     if (v !== null) row.planned_rr = v
@@ -107,14 +109,10 @@ function applyDerivations(row, provided = new Set()) {
     const v = collateralRequired({ ...row, collateral: null })
     if (v !== null) row.collateral = v
   }
-  if (shouldDerive('risk_amount')) {
-    const v = deriveRiskAmount(row)
-    if (v !== null) row.risk_amount = v
-  }
-  if (!provided.has('outcome')) {
-    const v = deriveOutcome({ ...row, outcome: null })
-    if (v !== null) row.outcome = v
-  }
+  if (shouldDerive('risk_amount')) row.risk_amount = deriveRiskAmount(row)
+  // Outcome follows P&L, so it has to clear alongside it rather than keep
+  // calling a reopened position a win.
+  if (!provided.has('outcome')) row.outcome = deriveOutcome({ ...row, outcome: null })
   // The cap follows the account phase unless one was sent outright, and is
   // stored per trade so later changes in Settings leave the past alone.
   if (!provided.has('risk_cap') && row.account_type) {
@@ -155,6 +153,12 @@ export function enrich(trade, { withChildren = true } = {}) {
     contracts_closed: contractsClosed(trade),
     contracts_remaining: contractsRemaining(trade),
     realised_so_far: realisedSoFar(trade),
+    is_vertical: isVertical(trade),
+    spread_width: spreadWidth(trade),
+    max_profit: verticalMaxProfit(trade),
+    max_loss: verticalMaxLoss(trade),
+    breakeven: verticalBreakeven(trade),
+    spread_rr: verticalRR(trade),
     cash_flows: optionCashFlows(trade),
     legs: positionLegs(trade),
     current_leg: currentLeg(trade),
@@ -371,6 +375,7 @@ export function listTrades(q = {}) {
   eq('execution_grade', q.execution_grade)
   eq('trade_source', q.trade_source)
   eq('account_type', q.account_type)
+  eq('strategy', q.strategy)
   eq('status', q.status)
   if (q.symbol) {
     where.push('UPPER(symbol) = UPPER(?)')

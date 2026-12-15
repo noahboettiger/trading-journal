@@ -542,6 +542,20 @@ const MIGRATIONS = [
     const setOrder = db.prepare('UPDATE lookups SET sort_order = ? WHERE id = ?')
     ordered.forEach((row, i) => setOrder.run(i, row.id))
   },
+
+  // 18 - vertical spreads, as one position with two legs
+  //
+  // A vertical is bought and sold as a single combo order at one net price, so
+  // it is one trade, not two. What a single contract cannot express is the
+  // second strike, and without it the figures that actually matter for a
+  // spread, its width and therefore its maximum profit and loss, cannot be
+  // worked out. Both legs share the expiration and the call/put already on the
+  // trade; option_side says which way the net price went, debit or credit.
+  `
+  ALTER TABLE trades ADD COLUMN strategy     TEXT;
+  ALTER TABLE trades ADD COLUMN long_strike  REAL;
+  ALTER TABLE trades ADD COLUMN short_strike REAL;
+  `,
 ]
 
 function migrate() {

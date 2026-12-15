@@ -45,10 +45,31 @@ export default function TradeDetail() {
   if (!trade) return <EmptyState title="Trade not found" action={<Link className="btn-ghost" to="/trades">Back to trades</Link>} />
 
   const isOptions = trade.asset_class === 'options'
-  const isSelling = isOptions && trade.option_side === 'sell'
+  // A credit spread is short premium, but it is judged on its own width rather
+  // than on collateral and annualised return, so it skips the premium-selling
+  // framing and gets the spread figures above instead.
+  const isSelling = isOptions && trade.option_side === 'sell' && !trade.is_vertical
   const dateLabel = formatDay(trade.trade_date)
 
-  const summary: { label: string; value: React.ReactNode; icon: React.ReactNode; cls: string }[] = isSelling
+  const summary: { label: string; value: React.ReactNode; icon: React.ReactNode; cls: string }[] = trade.is_vertical
+    ? [
+        { label: 'Net P&L', value: money(trade.net_pnl, { sign: true }), icon: <TrendingUp size={15} />, cls: pnlClass(trade.net_pnl) },
+        { label: 'Max profit', value: money(trade.max_profit), icon: <Target size={15} />, cls: 'text-win' },
+        { label: 'Max loss', value: money(trade.max_loss), icon: <Compass size={15} />, cls: 'text-loss' },
+        {
+          label: 'Reward : risk',
+          value: trade.spread_rr === null ? '--' : `${trade.spread_rr.toFixed(2)} : 1`,
+          icon: <Award size={15} />,
+          cls: '',
+        },
+        {
+          label: 'Breakeven',
+          value: trade.breakeven === null ? '--' : `$${trade.breakeven}`,
+          icon: <DollarSign size={15} />,
+          cls: '',
+        },
+      ]
+    : isSelling
     ? [
         { label: 'Credit taken in', value: money(trade.credit_received), icon: <DollarSign size={15} />, cls: '' },
         { label: 'Collateral', value: money(trade.collateral_required, { cents: false }), icon: <Compass size={15} />, cls: '' },
@@ -169,8 +190,21 @@ export default function TradeDetail() {
 
               {isOptions ? (
                 <>
-                  <FieldRow label="Contract" value={trade.strike ? `${num(trade.strike)} ${optionTypeLabel(trade.option_type)}`.trim() : '--'} />
-                  <FieldRow label="Side" value={trade.option_side === 'sell' ? 'Selling premium' : trade.option_side === 'buy' ? 'Buying premium' : '--'} />
+                  {trade.is_vertical ? (
+                    <>
+                      <FieldRow
+                        label="Spread"
+                        value={`${num(trade.long_strike)}/${num(trade.short_strike)} ${optionTypeLabel(trade.option_type)}`.trim()}
+                      />
+                      <FieldRow label="Width" value={trade.spread_width === null ? '--' : `${trade.spread_width} points`} />
+                      <FieldRow label="Side" value={trade.option_side === 'sell' ? 'Credit spread' : 'Debit spread'} />
+                    </>
+                  ) : (
+                    <>
+                      <FieldRow label="Contract" value={trade.strike ? `${num(trade.strike)} ${optionTypeLabel(trade.option_type)}`.trim() : '--'} />
+                      <FieldRow label="Side" value={trade.option_side === 'sell' ? 'Selling premium' : trade.option_side === 'buy' ? 'Buying premium' : '--'} />
+                    </>
+                  )}
                   <FieldRow label="Expiration" value={trade.expiration ? formatDay(trade.expiration) : '--'} icon={<CalendarClock size={13} />} />
                   <FieldRow
                     label="Contracts"
@@ -186,8 +220,34 @@ export default function TradeDetail() {
                       value={<span className={pnlClass(trade.realised_so_far)}>{money(trade.realised_so_far, { sign: true })}</span>}
                     />
                   )}
-                  <FieldRow label="Entry premium" value={trade.entry_premium === null ? '--' : `$${num(trade.entry_premium)}`} />
-                  <FieldRow label="Exit premium" value={trade.exit_premium === null ? '--' : `$${num(trade.exit_premium)}`} />
+                  <FieldRow
+                    label={trade.is_vertical ? (trade.option_side === 'sell' ? 'Net credit' : 'Net debit') : 'Entry premium'}
+                    value={trade.entry_premium === null ? '--' : `$${num(trade.entry_premium)}`}
+                  />
+                  <FieldRow
+                    label={trade.is_vertical ? 'Net to close' : 'Exit premium'}
+                    value={trade.exit_premium === null ? '--' : `$${num(trade.exit_premium)}`}
+                  />
+                  {trade.is_vertical && (
+                    <>
+                      <FieldRow
+                        label="Max profit"
+                        value={<span className="text-win">{money(trade.max_profit)}</span>}
+                      />
+                      <FieldRow label="Max loss" value={<span className="text-loss">{money(trade.max_loss)}</span>} />
+                      <FieldRow
+                        label="Reward : risk"
+                        value={trade.spread_rr === null ? '--' : `${trade.spread_rr.toFixed(2)} : 1`}
+                      />
+                      <FieldRow label="Breakeven" value={trade.breakeven === null ? '--' : `$${trade.breakeven}`} />
+                      {trade.max_profit !== null && trade.net_pnl !== null && (
+                        <FieldRow
+                          label="Of max profit"
+                          value={<span className={pnlClass(trade.pct_of_max_profit)}>{pct(trade.pct_of_max_profit, 0)}</span>}
+                        />
+                      )}
+                    </>
+                  )}
                   <FieldRow label="DTE at entry" value={trade.dte_entry === null ? '--' : `${trade.dte_entry}d`} />
                   <FieldRow label="DTE at exit" value={trade.dte_exit === null ? '--' : `${trade.dte_exit}d`} />
                   {trade.close_method && (

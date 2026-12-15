@@ -167,6 +167,15 @@ export interface Trade {
   vega: number | null
   iv_at_entry: number | null
 
+  strategy: string | null
+  long_strike: number | null
+  short_strike: number | null
+  is_vertical: boolean
+  spread_width: number | null
+  max_profit: number | null
+  max_loss: number | null
+  breakeven: number | null
+  spread_rr: number | null
   account_type: string | null
   risk_cap: number | null
   risk_amount: number | null

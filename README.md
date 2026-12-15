@@ -361,6 +361,43 @@ Delta, IV, theta and vega sit behind an optional toggle so the form stays short.
 
 Risk for long premium defaults to the full debit paid, which is the real max loss.
 
+### Vertical spreads
+
+A vertical fills as one combo order at one net price, so it is **one trade with
+two legs**, not two trades to keep in step by hand. Switch **Structure** to
+Vertical spread and the form asks for the long strike and the short strike
+instead of one strike. Both legs share the call/put and the expiration, and
+buy/sell becomes debit/credit: which way the net price went.
+
+Everything else follows from the width:
+
+| Figure | Debit spread | Credit spread |
+| --- | --- | --- |
+| Max profit | width less the debit | the credit |
+| Max loss | the debit | width less the credit |
+| Breakeven | long strike ± debit | short strike ± credit |
+
+Worked example, a bull put credit spread on SPY: sell the 590 put, buy the 580
+put, 3 contracts, $2.40 net credit.
+
+| Figure | Value | Why |
+| --- | --- | --- |
+| Width | 10 points | 590 - 580 |
+| Max profit | $720 | 2.40 x 100 x 3 |
+| Max loss | $2,280 | (10 - 2.40) x 100 x 3 |
+| Reward : risk | 0.32 : 1 | 720 / 2,280 |
+| Breakeven | $587.60 | 590 - 2.40 |
+
+Those figures appear live on the form as soon as both strikes and the net price
+are in, before you save. **Max loss fills the risk field**, so R and return on
+risk are the real ones rather than a guess: buying that spread back at $0.80
+nets $480, which is 0.21R and 67% of the most it could ever have made.
+
+Scaling out works the same as anywhere else, by number of spreads. **Rolling a
+spread is not supported yet**: a roll moves both legs at once and the roll rows
+can only describe one strike, so rather than record something wrong the form
+says so and asks you to close the spread and log the new one separately.
+
 ### Cash-secured puts
 
 Selling puts gets its own treatment, because R-multiples are the wrong lens for

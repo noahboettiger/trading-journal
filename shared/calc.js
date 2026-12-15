@@ -64,6 +64,9 @@ export function deriveRiskAmount(t) {
   if (contracts === null) return null
 
   if (t.asset_class === 'options') {
+    // Both legs are known up front, so a spread's risk is never a judgement
+    // call: it is the width the long leg does not cover.
+    if (isVertical(t)) return verticalMaxLoss(t)
     if (t.option_side === 'sell') {
       // A cash-secured put ties up the strike in cash, and that collateral is
       // the honest risk figure. Other short positions (covered calls, spreads,
@@ -397,9 +400,87 @@ export function monthlyRollup(trades) {
  * null for anything that is not a cash-secured put, since collateral for other
  * structures depends on how the position is secured.
  */
+/** True for a two-leg vertical spread rather than a single contract. */
+export const isVertical = (t) => t.strategy === 'vertical'
+
+/**
+ * Points between the two legs.
+ *
+ * This is the whole game for a vertical: the spread can never be worth more
+ * than its width, so the width is what the maximum profit and the maximum loss
+ * are carved out of.
+ */
+export function spreadWidth(t) {
+  if (!isVertical(t)) return null
+  const long = num(t.long_strike)
+  const short = num(t.short_strike)
+  if (long === null || short === null) return null
+  return round2(Math.abs(long - short))
+}
+
+/**
+ * The most a vertical can make, in dollars.
+ *
+ * Paying a debit buys the rest of the width; taking a credit, the credit is
+ * everything there is to keep.
+ */
+export function verticalMaxProfit(t) {
+  const width = spreadWidth(t)
+  const net = num(t.entry_premium)
+  const contracts = num(t.contracts)
+  if (width === null || net === null || contracts === null) return null
+  const perSpread = t.option_side === 'sell' ? Math.abs(net) : width - Math.abs(net)
+  return round2(perSpread * OPTION_MULTIPLIER * contracts)
+}
+
+/**
+ * The most a vertical can lose, in dollars, and the capital it ties up.
+ *
+ * The long leg caps it in both directions, which is the point of trading a
+ * spread instead of the contract on its own: a debit can only lose what was
+ * paid, and a credit can only lose the rest of the width.
+ */
+export function verticalMaxLoss(t) {
+  const width = spreadWidth(t)
+  const net = num(t.entry_premium)
+  const contracts = num(t.contracts)
+  if (width === null || net === null || contracts === null) return null
+  const perSpread = t.option_side === 'sell' ? width - Math.abs(net) : Math.abs(net)
+  return round2(perSpread * OPTION_MULTIPLIER * contracts)
+}
+
+/**
+ * Where the underlying has to finish for the spread to break even.
+ *
+ * Measured from whichever leg the position is built around: the long leg for a
+ * debit, which has to be paid off before anything is made, and the short leg
+ * for a credit, which is where the credit starts being handed back.
+ */
+export function verticalBreakeven(t) {
+  if (!isVertical(t)) return null
+  const entry = num(t.entry_premium)
+  if (entry === null) return null
+  const net = Math.abs(entry)
+  const isCall = t.option_type === 'call'
+  const anchor = num(t.option_side === 'sell' ? t.short_strike : t.long_strike)
+  if (anchor === null) return null
+  return round2(isCall ? anchor + net : anchor - net)
+}
+
+/** Reward against risk at entry, the ratio a spread lives or dies on. */
+export function verticalRR(t) {
+  const profit = verticalMaxProfit(t)
+  const loss = verticalMaxLoss(t)
+  if (profit === null || loss === null || loss === 0) return null
+  return round2(profit / loss)
+}
+
 export function collateralRequired(t) {
   const explicit = num(t.collateral)
   if (explicit !== null) return explicit
+  // A spread is secured by its long leg, so the buying power it holds is the
+  // width that leg does not cover rather than the whole strike.
+  if (isVertical(t)) return verticalMaxLoss(t)
   if (t.asset_class !== 'options' || t.option_side !== 'sell' || t.option_type !== 'put') return null
   // A roll can move the strike or the size, so the capital tied up is the
   // contract in hand, not the one this position started with.
@@ -702,6 +783,14 @@ export function annualisedReturn(t, basePercent = null) {
  * This is the number to check against a 50-60% buy-back target.
  */
 export function percentOfMaxProfit(t) {
+  // A spread's ceiling is fixed by its width rather than by what came in, and
+  // a debit spread has one too, so both sides measure against it.
+  if (isVertical(t)) {
+    const max = verticalMaxProfit(t)
+    const net = num(t.net_pnl)
+    if (max === null || max === 0 || net === null) return null
+    return (net / max) * 100
+  }
   if (t.option_side !== 'sell') return null
   const credit = creditReceived(t)
   if (credit === null || credit === 0) return null

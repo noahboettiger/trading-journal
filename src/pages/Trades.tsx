@@ -40,10 +40,15 @@ export function rangeStart(range: string): string | undefined {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Strike and expiry, for an options row. */
+/** Strike and side, for an options row. A spread names both of its legs. */
 function contractLabel(t: Trade) {
   if (t.asset_class !== 'options') return null
-  const parts = [t.strike ? `${t.strike}${t.option_type?.[0]?.toUpperCase() ?? ''}` : null]
+  const letter = t.option_type?.[0]?.toUpperCase() ?? ''
+  if (t.is_vertical) {
+    const legs = `${t.long_strike ?? '?'}/${t.short_strike ?? '?'}${letter}`
+    return `${legs} · ${t.option_side === 'sell' ? 'CREDIT' : 'DEBIT'}`
+  }
+  const parts = [t.strike ? `${t.strike}${letter}` : null]
   if (t.option_side === 'sell') parts.push('SELL')
   return parts.filter(Boolean).join(' · ')
 }
