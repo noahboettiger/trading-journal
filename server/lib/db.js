@@ -556,6 +556,21 @@ const MIGRATIONS = [
   ALTER TABLE trades ADD COLUMN long_strike  REAL;
   ALTER TABLE trades ADD COLUMN short_strike REAL;
   `,
+
+  // 19 - remember which imported row a trade came from
+  //
+  // A broker export is usually pulled over a date range, and the ranges
+  // overlap. The key is a fingerprint of what the broker reported, so loading
+  // a file that covers ground already imported adds nothing instead of a
+  // second copy, and editing the trade afterwards does not make it look new.
+  // Unique per book, and only where there is a key: trades typed by hand have
+  // none and must not collide with each other.
+  `
+  ALTER TABLE trades ADD COLUMN import_key TEXT;
+  CREATE UNIQUE INDEX idx_trades_import_key
+    ON trades (COALESCE(journal_id, 0), import_key)
+    WHERE import_key IS NOT NULL;
+  `,
 ]
 
 function migrate() {

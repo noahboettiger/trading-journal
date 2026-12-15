@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Search, SlidersHorizontal, Plus, X, Pencil, CircleDot } from 'lucide-react'
+import { Search, SlidersHorizontal, Plus, X, Pencil, CircleDot, Upload } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { useAsync, useDebounced, useReference, useStored } from '@/lib/hooks'
@@ -263,6 +263,9 @@ export default function Trades() {
             <button className={`btn-ghost ${activeCount ? '!border-accent/50 !text-accent' : ''}`} onClick={() => setShowFilters(!showFilters)}>
               <SlidersHorizontal size={15} /> Filters{activeCount ? ` (${activeCount})` : ''}
             </button>
+            <Link className="btn-ghost" to="/import">
+              <Upload size={15} /> Import
+            </Link>
             <Link className="btn-primary" to="/trades/new">
               <Plus size={15} /> Log trade
             </Link>

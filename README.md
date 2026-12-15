@@ -315,6 +315,60 @@ rate, the equity curve and the calendar, and appear instead as a banner on the
 dashboard showing how much capital is committed. A position counts only once you
 set its status to closed.
 
+## Importing from your broker
+
+**Trades → Import** takes a CSV of your trade or transaction history. The file
+is read in the browser and never leaves the computer; only the finished trades
+are posted to the local server.
+
+Brokers export one of two shapes and agree on nothing, so the importer works
+out what it is looking at and shows you before anything is saved:
+
+- **One row per fill**, which is what a transaction history is. Fills are
+  paired back into round turns: a trade opens when the position leaves flat and
+  closes when it returns, prices are quantity-weighted so scaling in and out
+  needs no special handling, and several closing fills become real partial
+  exits rather than one averaged number.
+- **One row per trade**, for exports that have already paired them.
+
+It also handles the things that break a naive import:
+
+| Case | What happens |
+| --- | --- |
+| Contract packed into the symbol, like `QQQ 01/15/2027 655.00 P` | Split into ticker, expiration, strike and call/put. OCC symbols too. |
+| Two legs of a vertical filled together | Combined into one spread at its net price, which you can turn off |
+| Assignment or expiration | Closed at zero, with how it closed recorded |
+| Journal entries, transfers, dividends | Ignored, and counted so you can see they were |
+| Statement written newest first | Turned around, because reading closes before opens loses every exit |
+| A close with no matching open | Kept separate and flagged, rather than corrupting the next trade |
+| Shares from an assignment | Shown but left out, since this journal has nowhere to put them |
+
+**Importing the same file twice adds nothing.** Each trade carries a
+fingerprint of what the broker reported, so overlapping date ranges are safe
+and editing a trade afterwards does not make it look new. The whole file loads
+in one transaction: if any row fails, none of them land.
+
+Column guessing is a starting point, not a decision. Every field has a dropdown
+showing which column it read, and changing one re-reads the file immediately.
+
+### Does it agree with the broker?
+
+That is the only question worth asking of an importer, so it was checked
+against a real Schwab options statement: 87 rows covering 31 positions,
+including four verticals, five positions scaled out of, one assignment, and
+five cash rows.
+
+| | |
+| --- | --- |
+| Realised P&L the journal computed | $2,393.78 |
+| Schwab's own Amount column, shares removed | $2,393.87 |
+| Difference across 30 trades | **9 cents** |
+
+The nine cents is sub-penny rounding on quantity-weighted entry prices. Those
+averages are kept to four decimal places rather than two for exactly this
+reason: rounding an average fill to the penny and then multiplying it back out
+by the contract size loses real dollars.
+
 ## What it tracks
 
 ### Trade categories

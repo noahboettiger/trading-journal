@@ -30,6 +30,11 @@ export const api = {
     create: (body: unknown) => req<Trade>('/api/trades', { method: 'POST', body: JSON.stringify(body) }),
     update: (id: number, body: unknown) => req<Trade>(`/api/trades/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     remove: (id: number) => req<void>(`/api/trades/${id}`, { method: 'DELETE' }),
+    importKeys: () => req<string[]>('/api/trades/meta/import-keys'),
+    import: (trades: unknown[]) =>
+      req<{ imported: number; skipped: number; trades: Trade[] }>('/api/trades/import', {
+        method: 'POST', body: JSON.stringify({ trades }),
+      }),
     nextNumber: () => req<{ trade_no: number }>('/api/trades/next-number'),
     facets: () => req<Record<string, string[]>>('/api/trades/meta/facets'),
   },

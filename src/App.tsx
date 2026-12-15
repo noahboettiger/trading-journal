@@ -8,6 +8,7 @@ import TradeForm from '@/pages/TradeForm'
 import CalendarPage from '@/pages/CalendarPage'
 import Analytics from '@/pages/Analytics'
 import Journal from '@/pages/Journal'
+import Import from '@/pages/Import'
 import Settings from '@/pages/Settings'
 
 export default function App() {
@@ -23,6 +24,7 @@ export default function App() {
           <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/journal" element={<Journal />} />
+          <Route path="/import" element={<Import />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

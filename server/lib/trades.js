@@ -23,6 +23,7 @@ export const TRADE_COLUMNS = [
   'account_type', 'risk_cap',
   'risk_amount', 'planned_rr', 'gross_pnl', 'commissions', 'net_pnl', 'result_r_override',
   'execution_grade', 'trade_rating', 'emotional_state', 'thesis', 'notes', 'lesson_learned', 'reflections',
+  'import_key',
 ]
 
 const NUMERIC_COLUMNS = new Set([
@@ -269,7 +270,11 @@ function replaceChildren(tradeId, body) {
   }
 }
 
-export function createTrade(body) {
+/**
+ * Insert one trade and its children. The caller owns the transaction, so a
+ * bulk import can wrap a whole file in one and roll all of it back together.
+ */
+function insertTrade(body) {
   const row = applyDerivations(
     { ...normalise(body), rolls: body.rolls ?? [], exits: body.exits ?? [] },
     providedColumns(body),
@@ -283,16 +288,56 @@ export function createTrade(body) {
   const cols = ['trade_no', ...Object.keys(row)]
   const values = [tradeNo, ...Object.values(row)]
 
+  const info = db
+    .prepare(`INSERT INTO trades (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+    .run(...values)
+  const id = Number(info.lastInsertRowid)
+  replaceChildren(id, body)
+  return id
+}
+
+export function createTrade(body) {
   db.exec('BEGIN')
   try {
-    const info = db
-      .prepare(`INSERT INTO trades (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
-      .run(...values)
-    const id = Number(info.lastInsertRowid)
-    replaceChildren(id, body)
+    const id = insertTrade(body)
     db.exec('COMMIT')
     backupSoon()
     return getTrade(id)
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+/**
+ * Load a whole broker export in one transaction.
+ *
+ * All or nothing, so one unreadable row cannot leave half a statement in the
+ * book with no way to tell which half. Rows whose fingerprint is already here
+ * are skipped rather than rejected, which is what makes re-importing an
+ * overlapping date range safe.
+ */
+export function importTrades(rows) {
+  const seen = db
+    .prepare('SELECT import_key FROM trades WHERE import_key IS NOT NULL')
+    .all()
+    .reduce((set, r) => set.add(r.import_key), new Set())
+
+  db.exec('BEGIN')
+  try {
+    const ids = []
+    let skipped = 0
+    for (const row of rows) {
+      if (row.import_key && seen.has(row.import_key)) {
+        skipped += 1
+        continue
+      }
+      ids.push(insertTrade(row))
+      if (row.import_key) seen.add(row.import_key)
+    }
+    db.exec('COMMIT')
+    backupSoon()
+    return { imported: ids.length, skipped, trades: ids.map((id) => getTrade(id)) }
   } catch (err) {
     db.exec('ROLLBACK')
     throw err

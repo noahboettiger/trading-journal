@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { db } from '../lib/db.js'
-import { createTrade, updateTrade, getTrade, deleteTrade, listTrades, nextTradeNumber } from '../lib/trades.js'
+import {
+  createTrade, updateTrade, getTrade, deleteTrade, listTrades, nextTradeNumber, importTrades,
+} from '../lib/trades.js'
 
 export const tradesRouter = Router()
 
@@ -21,6 +23,23 @@ tradesRouter.get('/:id', (req, res) => {
 tradesRouter.post('/', (req, res, next) => {
   try {
     res.status(201).json(createTrade(req.body))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** Fingerprints already loaded, so a preview can mark what would be skipped. */
+tradesRouter.get('/meta/import-keys', (_req, res) => {
+  res.json(db.prepare('SELECT import_key FROM trades WHERE import_key IS NOT NULL').all().map((r) => r.import_key))
+})
+
+/** Bulk create from a broker export. See importTrades for the guarantees. */
+tradesRouter.post('/import', (req, res, next) => {
+  const rows = Array.isArray(req.body?.trades) ? req.body.trades : null
+  if (!rows) return res.status(400).json({ error: 'trades must be an array' })
+  if (rows.length > 5000) return res.status(400).json({ error: 'Too many rows in one import (limit 5000)' })
+  try {
+    res.status(201).json(importTrades(rows))
   } catch (err) {
     next(err)
   }
