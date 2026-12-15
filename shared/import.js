@@ -592,6 +592,75 @@ function finishPair(open, { stillOpen = false } = {}) {
   return { ...base, entry_price: entry, exit_price: scaledOut ? null : exit }
 }
 
+/**
+ * Join trades that were really one position being rolled.
+ *
+ * A roll reaches the broker as two orders and the statement as two contracts,
+ * so paired naively it becomes two trades: the old strike closed at a loss and
+ * the new one opened fresh. The money is right but the story is gone, and the
+ * story is the point. Why was it rolled, what did rolling it end up costing or
+ * saving, would closing have been better.
+ *
+ * The signature is narrow on purpose: one contract closed in full on the same
+ * day another of the same ticker and type opened, in the same direction, for
+ * the same size. Anything looser would start merging positions that merely
+ * happened to overlap.
+ */
+export function mergeRolls(trades) {
+  const chain = [...trades]
+  const absorbed = new Set()
+
+  const rolledInto = (a) => chain.find((b) =>
+    b !== a && !absorbed.has(b)
+    && b.asset_class === 'options' && a.asset_class === 'options'
+    // A spread's roll moves two strikes at once, which a roll row cannot say.
+    && !a.strategy && !b.strategy
+    && b.symbol === a.symbol && b.option_type === a.option_type
+    && b.option_side === a.option_side
+    && a.status === 'closed' && a.exit_date && b.trade_date === a.exit_date
+    // The new leg has to open strictly after the old one did. Without this,
+    // two contracts opened the same day and closed on different days look
+    // like a roll, when really they were held side by side the whole time.
+    && b.trade_date > a.trade_date
+    && b.contracts === a.contracts
+    // A different contract, otherwise it is the same position reopened.
+    && (b.strike !== a.strike || b.expiration !== a.expiration))
+
+  for (const a of chain) {
+    if (absorbed.has(a)) continue
+    let current = a
+    let next = rolledInto(current)
+    while (next) {
+      absorbed.add(next)
+      a.rolls = [
+        ...(a.rolls ?? []),
+        {
+          rolled_on: next.trade_date,
+          // What it cost to let the old contract go, and what the new one
+          // brought in. Two fills, which is how the broker reported it.
+          close_cost: current.exit_premium,
+          new_credit: next.entry_premium,
+          new_strike: next.strike,
+          new_expiration: next.expiration,
+          new_contracts: next.contracts,
+          sort_order: (a.rolls ?? []).length,
+        },
+      ]
+      a.commissions = round2((a.commissions ?? 0) + (next.commissions ?? 0))
+      a.status = next.status
+      a.exit_date = next.exit_date
+      a.exit_premium = next.exit_premium
+      a.exits = next.exits ?? []
+      a.close_method = next.close_method
+      current = next
+      next = rolledInto(current)
+    }
+    if (a.rolls?.length) a.import_key = undefined
+  }
+
+  return chain.filter((t) => !absorbed.has(t))
+}
+
 /** One finished trade per row, for exports that already pair them up. */
 function asCompletedTrades(rows) {
   return rows.map((r) => {
@@ -624,6 +693,56 @@ function asCompletedTrades(rows) {
  * one already loaded adds nothing rather than a second copy. Deliberately
  * built from what the broker reported, not from anything edited afterwards.
  */
+/**
+ * Dollar value of a one-point move, per futures contract, so an imported
+ * futures trade computes its own P&L instead of arriving at zero.
+ */
+export const POINT_VALUES = {
+  ES: 50, MES: 5, NQ: 20, MNQ: 2, YM: 5, MYM: 0.5, RTY: 50, M2K: 5,
+  GC: 100, MGC: 10, SI: 5000, SIL: 1000, CL: 1000, MCL: 100, NG: 10000, QG: 2500,
+  ZB: 1000, ZN: 1000, ZF: 1000, ZT: 2000, '6E': 125000, '6J': 12500000, '6B': 62500,
+  HG: 25000, PL: 50, ZC: 50, ZS: 50, ZW: 50, BTC: 5, MBT: 0.1, ETH: 50, MET: 0.1,
+}
+
+/**
+ * The root of a futures symbol, without its contract month.
+ *
+ * Platforms write the expiry into the symbol, so the same instrument arrives
+ * as MNQZ5 one quarter and MNQH6 the next. Keeping them apart would split one
+ * instrument's record across every contract ever traded, which is not how
+ * anyone thinks about it, so the month code comes off.
+ */
+export function futuresRoot(symbol) {
+  const s = String(symbol ?? '').trim().toUpperCase()
+  // Root, then a month letter, then a one or two digit year.
+  const m = s.match(/^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ])(\d{1,2})$/)
+  if (m && POINT_VALUES[m[1]]) return m[1]
+  return s
+}
+
+export const pointValueFor = (symbol) => POINT_VALUES[futuresRoot(symbol)] ?? null
+
+/**
+ * Which book a trade belongs in, by what it actually is.
+ *
+ * A short put secured by cash is a different game from buying premium, judged
+ * on return to collateral rather than on R, and the journals are separate for
+ * that reason. A spread is short premium too but it is secured by its long
+ * leg, so it belongs with the swings.
+ */
+export function routeKind(t) {
+  if (t.asset_class !== 'options') return 'futures_day'
+  if (!t.strategy && t.option_side === 'sell' && t.option_type === 'put') return 'options_csp'
+  return 'options_swing'
+}
+
+/** The style that goes with each book, so a routed trade is not left unlabelled. */
+export const STYLE_FOR_KIND = {
+  futures_day: 'Day Trade',
+  options_swing: 'Swing Trade',
+  options_csp: 'Cash-Secured Put',
+}
+
 export function importKey(t) {
   return [
     t.trade_date ?? '', t.symbol ?? '', t.asset_class ?? '',
@@ -640,6 +759,7 @@ export function importKey(t) {
  */
 export function buildTrades(text, {
   mapping, rowMode = 'trades', journalId = null, defaults = {}, combineSpreads = true,
+  linkRolls = true, journals = null,
 } = {}) {
   const all = parseCsv(text)
   const { header, rows } = splitHeader(all)
@@ -652,7 +772,22 @@ export function buildTrades(text, {
   const tradeRows = read.filter((r) => !r.nonTrade)
 
   const prepared = rowMode === 'fills' && combineSpreads ? detectSpreads(tradeRows) : tradeRows
-  const built = rowMode === 'fills' ? pairFills(prepared) : asCompletedTrades(prepared)
+  const paired = rowMode === 'fills' ? pairFills(prepared) : asCompletedTrades(prepared)
+  const built = rowMode === 'fills' && linkRolls ? mergeRolls(paired) : paired
+
+  // A book per kind of trade when the caller offers the list, otherwise
+  // everything goes wherever it was told.
+  const bookFor = (t) => {
+    if (!journals) return journalId
+    const kind = routeKind(t)
+    return journals.find((j) => j.kind === kind)?.id ?? journalId
+  }
+
+  // Telling shares from futures: a recognised futures root settles it, and
+  // failing that, a bare ticker in a file full of options contracts is stock,
+  // while the same ticker in a file with no options at all is a future nobody
+  // has a point value for.
+  const hasOptions = built.some((t) => t.asset_class === 'options')
 
   return {
     header,
@@ -660,8 +795,24 @@ export function buildTrades(text, {
     sourceRows: rows.length,
     skippedRows: skipped.map((r) => ({ action: r.action, symbol: r.rawSymbol })),
     spreadsFound: prepared.filter((r) => r.strategy === 'vertical').length,
+    rollsFound: built.reduce((n, t) => n + (t.rolls?.length ?? 0), 0),
     trades: built.map((t) => {
-      const trade = { ...defaults, ...t, journal_id: journalId, import_key: importKey(t) }
+      const known = pointValueFor(t.symbol) !== null
+      const shares = t.asset_class !== 'options' && !t.option_type && !known && hasOptions
+      const isFutures = t.asset_class === 'futures' && !shares
+      const trade = {
+        ...defaults,
+        ...t,
+        // A futures symbol carries its contract month, which would split one
+        // instrument's record across every expiry ever traded.
+        symbol: isFutures ? futuresRoot(t.symbol) : t.symbol,
+        point_value: isFutures ? (t.point_value ?? pointValueFor(t.symbol)) : t.point_value,
+        journal_id: bookFor(t),
+        // A statement never says whether something was a swing or a day
+        // trade, so the style comes from what the trade is, same as the book.
+        trade_style: t.trade_style ?? defaults.trade_style ?? STYLE_FOR_KIND[routeKind(t)] ?? null,
+        import_key: t.import_key ?? importKey(t),
+      }
       const problems = []
       if (t.orphanClose) problems.push('closes a position opened before this file')
       if (!trade.symbol) problems.push('no ticker')
@@ -669,8 +820,7 @@ export function buildTrades(text, {
       if (!trade.contracts) problems.push('no quantity')
       // An options journal has nowhere to put shares, so these are shown but
       // left out unless the trader says otherwise.
-      const shares = trade.asset_class !== 'options' && rowMode === 'fills' && !trade.option_type
-      return { ...trade, problems, shares }
+      return { ...trade, problems, shares, route: routeKind(t) }
     }),
   }
 }

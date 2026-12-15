@@ -26,6 +26,17 @@ export interface BuiltTrade {
   import_key: string
   problems: string[]
   shares: boolean
+  route: string
+  journal_id: number | null
+  rolls?: {
+    rolled_on: string | null
+    close_cost: number | null
+    new_credit: number | null
+    new_strike: number | null
+    new_expiration: string | null
+    new_contracts: number | null
+    sort_order: number
+  }[]
 }
 
 export interface BuildResult {
@@ -34,6 +45,7 @@ export interface BuildResult {
   sourceRows: number
   skippedRows: { action: string; symbol: string }[]
   spreadsFound: number
+  rollsFound: number
   trades: BuiltTrade[]
 }
 
@@ -57,6 +69,12 @@ export function orderOldestFirst<T>(rows: T[]): T[]
 export function detectSpreads<T>(rows: T[]): T[]
 export function pairFills(fills: unknown[]): BuiltTrade[]
 export function importKey(trade: unknown): string
+export function mergeRolls<T>(trades: T[]): T[]
+export function routeKind(trade: unknown): string
+export function futuresRoot(symbol: unknown): string
+export function pointValueFor(symbol: unknown): number | null
+export const POINT_VALUES: Record<string, number>
+export const STYLE_FOR_KIND: Record<string, string>
 
 export function buildTrades(
   text: string,
@@ -66,5 +84,7 @@ export function buildTrades(
     journalId?: number | null
     defaults?: Record<string, unknown>
     combineSpreads?: boolean
+    linkRolls?: boolean
+    journals?: { id: number; kind: string }[] | null
   },
 ): BuildResult

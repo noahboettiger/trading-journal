@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Upload, FileSpreadsheet, Check, AlertTriangle, Layers, Ban } from 'lucide-react'
+import { Upload, FileSpreadsheet, Check, AlertTriangle, Layers, Ban, RefreshCw } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useJournal } from '@/lib/journals'
 import { money, formatDay } from '@/lib/format'
@@ -32,14 +32,13 @@ export default function Import() {
   const [rowMode, setRowMode] = useState<string>('fills')
   const [combineSpreads, setCombineSpreads] = useState(true)
   const [mapping, setMapping] = useState<Record<string, number> | null>(null)
-  const [target, setTarget] = useState<number | null>(journalId)
+  const [target, setTarget] = useState<string>('auto')
   const [excluded, setExcluded] = useState<Set<number>>(new Set())
   const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [done, setDone] = useState<{ imported: number; skipped: number } | null>(null)
 
-  useEffect(() => { setTarget((t) => t ?? journalId) }, [journalId])
   useEffect(() => {
     api.trades.importKeys().then((k) => setExistingKeys(new Set(k))).catch(() => {})
   }, [done])
@@ -47,11 +46,19 @@ export default function Import() {
   const result = useMemo(() => {
     if (!text) return null
     try {
-      return buildTrades(text, { mapping: mapping ?? undefined, rowMode, journalId: target, combineSpreads })
+      return buildTrades(text, {
+        mapping: mapping ?? undefined,
+        rowMode,
+        combineSpreads,
+        // Auto means each trade picks its own book by what it is; otherwise
+        // the whole file lands wherever it was told.
+        journalId: target === 'auto' ? null : Number(target),
+        journals: target === 'auto' ? journals : null,
+      })
     } catch (e) {
       return { error: e instanceof Error ? e.message : 'Could not read that file' } as any
     }
-  }, [text, mapping, rowMode, target, combineSpreads])
+  }, [text, mapping, rowMode, target, combineSpreads, journals])
 
   const trades: Built[] = result?.trades ?? []
   const header: string[] = result?.header ?? []
@@ -99,7 +106,9 @@ export default function Import() {
     }
   }
 
-  const journalName = journals.find((j) => j.id === target)?.name ?? 'this journal'
+  const journalName = target === 'auto'
+    ? 'their books'
+    : journals.find((j) => j.id === Number(target))?.name ?? 'this journal'
 
   return (
     <>
@@ -171,11 +180,14 @@ export default function Import() {
                   <Field label="Each row is" hint="A fill is one execution; a trade is already paired">
                     <Segmented value={rowMode} onChange={setRowMode} options={ROW_MODES} />
                   </Field>
-                  <Field label="Import into">
+                  <Field label="Import into" hint="Automatic sends each trade to the book it belongs in">
                     <Select
-                      value={String(target ?? '')}
-                      options={journals.map((j) => ({ value: String(j.id), label: j.name }))}
-                      onChange={(e) => setTarget(Number(e.target.value))}
+                      value={target}
+                      options={[
+                        { value: 'auto', label: 'The right book for each trade' },
+                        ...journals.map((j) => ({ value: String(j.id), label: `All into ${j.name}` })),
+                      ]}
+                      onChange={(e) => setTarget(e.target.value)}
                     />
                   </Field>
                   {rowMode === 'fills' && (
@@ -214,6 +226,11 @@ export default function Import() {
                       <Layers size={11} /> {result.spreadsFound} spread legs combined
                     </Badge>
                   )}
+                  {result.rollsFound > 0 && (
+                    <Badge tone="accent">
+                      <RefreshCw size={11} /> {result.rollsFound} roll{result.rollsFound === 1 ? '' : 's'} kept with their position
+                    </Badge>
+                  )}
                   {result.skippedRows?.length > 0 && (
                     <Badge tone="neutral">
                       <Ban size={11} /> {result.skippedRows.length} cash rows ignored
@@ -229,7 +246,7 @@ export default function Import() {
                 title="Preview"
                 subtitle={`${included.length} of ${trades.length} will be imported`}
                 right={
-                  <button className="btn-primary" onClick={run} disabled={busy || !included.length || !target}>
+                  <button className="btn-primary" onClick={run} disabled={busy || !included.length}>
                     {busy ? 'Importing...' : `Import ${included.length} trade${included.length === 1 ? '' : 's'}`}
                   </button>
                 }
@@ -238,7 +255,7 @@ export default function Import() {
                 <table className="w-full min-w-[980px] text-sm">
                   <thead>
                     <tr className="border-b border-line text-left">
-                      {['', 'Date', 'Ticker', 'Contract', 'Size', 'In', 'Out', 'Status', ''].map((h, i) => (
+                      {['', 'Date', 'Ticker', 'Contract', 'Size', 'In', 'Out', 'Book', 'Status', ''].map((h, i) => (
                         <th key={i} className="label px-3 py-2.5">{h}</th>
                       ))}
                     </tr>
@@ -275,6 +292,11 @@ export default function Import() {
                           <td className="whitespace-nowrap px-3 py-2 text-ink-muted">
                             {contract}
                             {t.strategy === 'vertical' && <span className="ml-1.5 text-[10px] text-accent">SPREAD</span>}
+                            {t.rolls?.length > 0 && (
+                              <span className="ml-1.5 text-[10px] text-accent">
+                                ROLLED {t.rolls.map((r: any) => r.new_strike).join(' / ')}
+                              </span>
+                            )}
                             {t.expiration && <span className="ml-1.5 text-[11px] text-ink-faint">{t.expiration}</span>}
                           </td>
                           <td className="px-3 py-2 tnum text-ink-muted">{t.contracts ?? '--'}</td>
@@ -283,6 +305,9 @@ export default function Import() {
                             {t.exits?.length
                               ? `${t.exits.length} fills`
                               : (t.exit_premium ?? t.exit_price ?? '--')}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[11px] text-ink-muted">
+                            {t.shares ? '--' : journals.find((j) => j.id === t.journal_id)?.name ?? '--'}
                           </td>
                           <td className="px-3 py-2">
                             <Badge tone={t.status === 'open' ? 'accent' : 'neutral'}>{t.status}</Badge>

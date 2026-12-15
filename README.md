@@ -331,6 +331,49 @@ out what it is looking at and shows you before anything is saved:
   exits rather than one averaged number.
 - **One row per trade**, for exports that have already paired them.
 
+### Each trade goes to the book it belongs in
+
+By default the importer does not ask which journal to use, because the answer
+is different per row. A short put secured by cash is judged on return to
+collateral; a long call is judged on R. Those live in different books, so:
+
+| What it is | Where it goes |
+| --- | --- |
+| Short put, single leg | Cash-Secured Puts |
+| Long call or put, short call, any vertical | Swing Trading |
+| Futures | Day Trading |
+
+Each also picks up the matching trade style, since a statement never says
+whether something was a swing or a day trade. Pick a single journal from the
+same dropdown if you would rather send the whole file to one place.
+
+### Rolls stay with the position they belong to
+
+A roll reaches the statement as two contracts: one closed, another opened. Left
+alone that imports as two trades, the old strike showing a loss and the new one
+starting fresh. The money is right but the story is gone, and the story is the
+point: why it was rolled, what rolling cost or saved, whether closing would
+have been better.
+
+One contract closed in full on the same day another of the same ticker and type
+opened, in the same direction and size, is a roll, and the two become one
+campaign with a roll leg on it. Chains of rolls collapse the whole way down.
+
+The test is deliberately narrow. Two puts opened on the same day and closed on
+different days are **not** a roll, they were held side by side, and the giveaway
+is that the second one opened before the first closed rather than as it closed.
+Spreads are left out, since a spread roll moves two strikes at once and a roll
+leg can only name one.
+
+### Futures
+
+Tradovate, NinjaTrader and the rest write the contract month into the symbol,
+so the same instrument arrives as `MNQZ6` one quarter and `MNQH7` the next.
+Keeping them apart would split one instrument's record across every contract
+ever traded, so the month comes off and both group under `MNQ`. The point value
+is filled in from the symbol too, which is what lets an imported futures trade
+compute its own P&L.
+
 It also handles the things that break a naive import:
 
 | Case | What happens |
@@ -362,7 +405,11 @@ five cash rows.
 | --- | --- |
 | Realised P&L the journal computed | $2,393.78 |
 | Schwab's own Amount column, shares removed | $2,393.87 |
-| Difference across 30 trades | **9 cents** |
+| Difference across 29 trades in two books | **9 cents** |
+
+Of those, 6 routed themselves to the put book and 23 to the swings, 4 verticals
+were rebuilt from 8 legs, 5 positions were scaled out of, 1 roll was kept with
+its position, and 1 assignment was recorded as such.
 
 The nine cents is sub-penny rounding on quantity-weighted entry prices. Those
 averages are kept to four decimal places rather than two for exactly this
